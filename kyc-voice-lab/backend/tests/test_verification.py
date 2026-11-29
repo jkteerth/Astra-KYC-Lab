@@ -54,11 +54,19 @@ def test_verify_city_mismatch():
 def test_verify_postal_code_match():
     res = verify_field("postal_code", "400 001", "400001")
     assert res.outcome == VerificationOutcome.MATCH
+    # Conversational phrasing
+    res2 = verify_field("postal_code", "My postal code is 400001", "400001")
+    assert res2.outcome == VerificationOutcome.MATCH
+    # Spoken number words
+    res3 = verify_field("postal_code", "four zero zero zero zero one", "400001")
+    assert res3.outcome == VerificationOutcome.MATCH
 
 
 def test_verify_postal_code_mismatch():
     res = verify_field("postal_code", "560001", "400001")
     assert res.outcome == VerificationOutcome.MISMATCH
+    res2 = verify_field("postal_code", "my postal code is five six zero zero zero one", "400001")
+    assert res2.outcome == VerificationOutcome.MISMATCH
 
 
 def test_verify_email_match():

@@ -55,6 +55,28 @@
 - [x] Live backend API validated (`/api/v1/health` -> 200 OK, `/api/v1/customers` -> 200 OK)
 - [x] Detailed documentation in `README.md` and `start-dev.ps1`
 
+### Phase 5: Continuous Live Call Simulation & Spoken Postal Code Processing
+- [x] Fixed Postal Code / PIN code normalisation (`normalise_postal_code` & `verify_postal_code` in `verification_service.py`):
+  - Spoken digit words ("zero", "oh", "one"..."nine")
+  - Multipliers ("double zero" -> "00", "triple zero" -> "000")
+  - Conversational prefixes ("My postal code is...", "Registered PIN code is...", "It is...")
+  - Grouped / spaced digits ("400 001", "400-001", "5 6 0 0 0 1")
+  - Alphanumeric international patterns ("SW1A 1AA")
+- [x] Enhanced `normalise_date` & `normalise_yes_no` with conversational prefix stripping
+- [x] Backend test suite updated & verified (38 tests passed, 100% passing)
+- [x] Continuous Autonomous Live Call Simulation (`/sessions/[id]`):
+  - Automated agent prompt speech via SpeechSynthesis (clear Indian English accent)
+  - Continuous listening with Voice Activity Detection (VAD) via Web Audio API `AnalyserNode`
+  - Automatic silence detection (1.3s pause) auto-submitting speech for simultaneous background evaluation
+  - Immediate adaptive feedback:
+    - On MATCH: Agent confirms "Thank you, that matches our KYC records." and auto-advances
+    - On MISMATCH / clarification: Agent immediately asks "The previous answer did not match our KYC details. Can you confirm again? [Prompt]" and re-opens listening
+    - On max retries reached: Flags for compliance review and proceeds
+  - Real-time conversation dialogue stream with live evaluation verdict badges & latencies
+  - Interactive Customer Ground Truth & Sample Answers Guide ("Cheat Sheet")
+  - In-call controls (Mute, Pause, Skip, Repeat, Finish Early)
+- [x] Frontend production build (`npm run build`) verified with 0 errors across all 7 routes
+
 ---
 
 ## Log History
@@ -71,3 +93,5 @@
 | 2026-10-11 18:31 | Testing | Ran backend pytest suite: 34 tests passed. |
 | 2026-10-11 18:37 | Speech Model | Resolved PyAV 13.1 compatibility for faster-whisper; all 4 speech smoke tests passed (total 38 tests passed). |
 | 2026-10-11 18:37 | Validation | Frontend `npm run build` succeeded; live FastAPI test verified. |
+| 2026-10-11 19:43 | Bugfix | Fixed postal code / PIN code normalisation to handle spoken digits, number words, phonetic "oh", and conversational prefixes. All 38 backend tests passed. |
+| 2026-10-11 19:46 | Feature | Implemented Continuous Autonomous Live Call Simulation with VAD silence detection, simultaneous background KYC evaluation, instant adaptive audio feedback on mismatch/retry, real-time dialogue stream, and ground truth cheat sheet. Next.js production build succeeded (0 errors). |

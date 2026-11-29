@@ -7,6 +7,19 @@ Write-Host "==================================================" -ForegroundColor
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+# Ensure ports 3000 and 8000 are not blocked by stale processes
+foreach ($port in @(3000, 8000)) {
+    $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+    if ($conns) {
+        foreach ($conn in $conns) {
+            if ($conn.OwningProcess -gt 0) {
+                Write-Host "Releasing port $port (PID $($conn.OwningProcess))..." -ForegroundColor Yellow
+                Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
 # 1. Check Python virtual environment
 $backendDir = Join-Path $scriptDir "backend"
 $venvPython = Join-Path $backendDir ".venv\Scripts\python.exe"

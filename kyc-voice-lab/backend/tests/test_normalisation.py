@@ -77,6 +77,14 @@ def test_normalise_postal_code():
     assert normalise_postal_code("400-001") == "400001"
     assert normalise_postal_code("  110001 ") == "110001"
     assert normalise_postal_code("sw1a 1aa") == "SW1A1AA"
+    # Spoken number words and conversational phrases
+    assert normalise_postal_code("my postal code is 560001") == "560001"
+    assert normalise_postal_code("five six zero zero zero one") == "560001"
+    assert normalise_postal_code("five six zero double zero one") == "560001"
+    assert normalise_postal_code("four zero zero zero zero one") == "400001"
+    assert normalise_postal_code("four triple zero zero one") == "400001"
+    assert normalise_postal_code("five six oh oh oh one") == "560001"
+    assert normalise_postal_code("pin code is 560001 Bangalore") == "560001"
 
 
 def test_normalise_email():

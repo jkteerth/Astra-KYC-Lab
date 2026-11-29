@@ -89,7 +89,24 @@ def _convert_to_wav(input_path: Path) -> Path:
             timeout=30,
         )
         if result.returncode != 0:
-            raise RuntimeError(f"ffmpeg conversion failed: {result.stderr.decode(errors='replace')}")
+            stderr_text = result.stderr.decode(errors="replace")
+            # If input file is corrupted, empty, truncated or has broken EBML header, mark it as inaudible
+            corrupt_markers = [
+                "invalid data found",
+                "ebml header parsing failed",
+                "does not contain any stream",
+                "no streams found",
+                "invalid argument",
+                "end of file",
+            ]
+            if any(m in stderr_text.lower() for m in corrupt_markers):
+                logger.warning(
+                    "FFmpeg detected inaudible or corrupt audio container in %s: %s",
+                    input_path.name,
+                    stderr_text.strip()[:200],
+                )
+                return None
+            raise RuntimeError(f"ffmpeg conversion failed: {stderr_text}")
         return output_path
     except FileNotFoundError:
         raise RuntimeError(
@@ -105,11 +122,24 @@ def transcribe_audio(audio_path: Path) -> dict:
         dict with keys: transcript, audio_duration_seconds,
         processing_duration_seconds, real_time_factor
     """
-    # Validate file exists and is not empty before loading model
+    # Validate file exists
     if not audio_path.exists():
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
-    if audio_path.stat().st_size == 0:
-        raise ValueError("Audio file is empty.")
+
+    # Micro/empty audio chunks (< 120 bytes) cannot contain decodable speech
+    if audio_path.stat().st_size < 120:
+        logger.info(
+            "Audio file %s is under 120 bytes (size=%d). Treating as inaudible/silence.",
+            audio_path.name,
+            audio_path.stat().st_size,
+        )
+        return {
+            "transcript": "",
+            "audio_duration_seconds": 0.0,
+            "processing_duration_seconds": 0.0,
+            "real_time_factor": 0.0,
+        }
+
     if audio_path.stat().st_size > MAX_UPLOAD_BYTES:
         raise ValueError(f"Audio file exceeds {settings.max_audio_size_mb}MB limit.")
 
@@ -124,24 +154,36 @@ def transcribe_audio(audio_path: Path) -> dict:
     process_path = audio_path
     if audio_path.suffix.lower() not in {".wav"}:
         converted_path = _convert_to_wav(audio_path)
+        if converted_path is None or not converted_path.exists():
+            # Inaudible / corrupted audio container detected by ffmpeg
+            return {
+                "transcript": "",
+                "audio_duration_seconds": 0.0,
+                "processing_duration_seconds": 0.0,
+                "real_time_factor": 0.0,
+            }
         process_path = converted_path
 
     try:
         start = time.monotonic()
-        segments, info = model.transcribe(
-            str(process_path),
-            beam_size=5,
-            language="en",
-            vad_filter=True,
-        )
-        transcript_parts = []
-        for segment in segments:
-            transcript_parts.append(segment.text.strip())
+        try:
+            segments, info = model.transcribe(
+                str(process_path),
+                beam_size=5,
+                language="en",
+                vad_filter=True,
+            )
+            transcript_parts = []
+            for segment in segments:
+                transcript_parts.append(segment.text.strip())
+            transcript = " ".join(transcript_parts).strip()
+            audio_duration = info.duration if info.duration else 0.0
+        except Exception as stt_err:
+            logger.warning("Transcription decoder failed on audio slice: %s", stt_err)
+            transcript = ""
+            audio_duration = 0.0
 
         elapsed = time.monotonic() - start
-        transcript = " ".join(transcript_parts).strip()
-
-        audio_duration = info.duration if info.duration else 0.0
         rtf = elapsed / audio_duration if audio_duration > 0 else 0.0
 
         return {

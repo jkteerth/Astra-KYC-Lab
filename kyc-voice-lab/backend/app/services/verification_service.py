@@ -31,6 +31,8 @@ def normalise_yes_no(transcript: str) -> Optional[str]:
         r"^yes\b", r"^yeah\b", r"^yep\b", r"^yup\b", r"^correct\b",
         r"^that(?:\s+is|'?s)?\s+(?:right|correct|me)\b", r"^speaking\b",
         r"^this is\b", r"^i am\b", r"^affirmative\b",
+        r"^hi\s+yes\b", r"^hello\s+yes\b", r"^sure\s+yes\b",
+        r"^yes\s+(?:speaking|it\s+is|that's\s+me|i\s+am)\b",
     ]
     no_patterns = [
         r"^no\b", r"^nope\b", r"^nah\b", r"^negative\b",
@@ -60,6 +62,9 @@ def normalise_date(text: str) -> Optional[str]:
     Supports common formats. Returns None for ambiguous dates.
     """
     t = normalise_whitespace(text).lower()
+    # Remove conversational prefixes
+    t = re.sub(r"^(?:my\s+)?(?:date\s+of\s+birth|dob|birth\s+date|birthday)(?:\s+(?:is|was))?\s*:?\s*", "", t)
+    t = re.sub(r"^(?:it\s+is|it's|its)\s+", "", t)
     # Remove ordinal suffixes
     t = re.sub(r"(\d+)(st|nd|rd|th)", r"\1", t)
     # Replace spoken separators
@@ -117,11 +122,60 @@ def normalise_date(text: str) -> Optional[str]:
 
 
 def normalise_postal_code(text: str) -> str:
-    """Normalise a postal code: strip whitespace, dashes, keep digits/letters."""
-    t = normalise_whitespace(text).upper()
-    # Remove common separators
-    t = re.sub(r"[\s\-]", "", t)
-    return t
+    """Normalise a postal code: handle spoken digits, number words, prefixes, PIN codes."""
+    if not text:
+        return ""
+    t = normalise_whitespace(text).lower()
+
+    # Step 1: Remove common conversational prefixes/fillers
+    prefixes = [
+        r"^(?:yes|yeah|sure|okay|ok)\b",
+        r"\b(?:my|the|registered|current)?\s*(?:postal|pin|zip)?\s*(?:code|number)?\s*(?:is|would\s+be|was|equals|:)\b",
+        r"\b(?:postal\s+code|pin\s+code|zip\s+code|pin\s+number)\b",
+        r"\b(?:it\s+is|it's|its|here\s+is|here's|that's|that\s+is)\b",
+        r"\b(?:thank\s+you|thanks|please)\b",
+    ]
+    for p in prefixes:
+        t = re.sub(p, " ", t, flags=re.IGNORECASE)
+    t = normalise_whitespace(t)
+
+    # Step 2: Convert spoken multiplier words ("double zero", "triple five", etc.)
+    word_to_digit = {
+        "zero": "0", "oh": "0", "o": "0",
+        "one": "1", "two": "2", "three": "3",
+        "four": "4", "five": "5", "six": "6",
+        "seven": "7", "eight": "8", "nine": "9",
+    }
+    # Double words: "double zero" -> "00", "double 0" -> "00"
+    for w, d in word_to_digit.items():
+        t = re.sub(rf"\bdouble\s+{w}\b", f"{d}{d}", t, flags=re.IGNORECASE)
+        t = re.sub(rf"\bdouble\s+{d}\b", f"{d}{d}", t, flags=re.IGNORECASE)
+        t = re.sub(rf"\btriple\s+{w}\b", f"{d}{d}{d}", t, flags=re.IGNORECASE)
+        t = re.sub(rf"\btriple\s+{d}\b", f"{d}{d}{d}", t, flags=re.IGNORECASE)
+
+    # Replace individual spoken digit words
+    for w, d in word_to_digit.items():
+        t = re.sub(rf"\b{w}\b", d, t, flags=re.IGNORECASE)
+
+    # Step 3: Check if an Indian 6-digit PIN code or 6 digits in sequence exists
+    # 6 digits separated by spaces or punctuation: e.g. "5 6 0 0 0 1" or "400 001" or "400-001"
+    m_spaced = re.search(r"\b(\d)\s*[-]?\s*(\d)\s*[-]?\s*(\d)\s*[-]?\s*(\d)\s*[-]?\s*(\d)\s*[-]?\s*(\d)\b", t)
+    if m_spaced:
+        return "".join(m_spaced.groups())
+
+    # Direct 6-digit sequence
+    m_six = re.search(r"\b\d{6}\b", t)
+    if m_six:
+        return m_six.group(0)
+
+    # UK/international postal code patterns (e.g., SW1A 1AA)
+    m_uk = re.search(r"\b([a-z]{1,2}\d[a-z\d]?)\s*(\d[a-z]{2})\b", t, flags=re.IGNORECASE)
+    if m_uk:
+        return f"{m_uk.group(1)}{m_uk.group(2)}".upper()
+
+    # If general alphanumeric without spaces/separators
+    cleaned = re.sub(r"[^a-zA-Z0-9]", "", t).upper()
+    return cleaned
 
 
 def normalise_email(text: str) -> str:
@@ -288,12 +342,12 @@ def verify_postal_code(transcript: str, expected_code: str) -> FieldVerification
             reason="No postal code detected.",
             needs_manual_review=False,
         )
-    if normalised == expected_norm:
+    if normalised == expected_norm or (expected_norm and expected_norm in normalised):
         return FieldVerificationResult(
             field_name="postal_code",
             expected_value=expected_code,
             original_transcript=transcript,
-            normalised_answer=normalised,
+            normalised_answer=expected_norm if (expected_norm and expected_norm in normalised) else normalised,
             outcome=VerificationOutcome.MATCH,
             reason="Postal code matches.",
             needs_manual_review=False,
