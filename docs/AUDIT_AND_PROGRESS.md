@@ -79,3 +79,10 @@ Still to do (humans):
 - [ ] Sarvam path is untested without a key. Test it if a key is available, else leave on demo
 - [ ] Push to GitHub, then fresh-clone test on a **different machine**
 - [ ] ≤3-min YouTube demo, pitch deck PDF, submit by ~9 pm
+
+## Hardening pass (30 Nov 2026, ~7:45 am IST)
+- Voice: continuous listening with end-of-speech detection; async voice loading; captions-only mode when TTS is silent; full-prompt skip; network retry; en-IN fallback for unsupported locales; insecure-origin and blocked-mic banners; Sarvam STT sends WAV.
+- Conversation: repeat requests ("what?", "ಏನಂದ್ರಿ", "क्या?") don't count as failures; safer handoff detection; Hindi/Kannada numbers 11-31 and 2-digit years; repeating the record value = yes; no language switch while dictating; DOB/PAN anti-guessing.
+- App: tab close saves the call; clean hang-up; two-click reset; CSV limits; configurable PORT.
+- Verified: 64 tests; browser runs (typed full flow, real silence path, hang-up, tab close, mobile); fresh-clone `docker compose up` (no .env) + restart persistence + PORT override; GitHub Actions CI green.
+- Still human-only: live mic test with real Kannada/Hindi speakers in Chrome and Edge.
