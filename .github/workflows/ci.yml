@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r astra-voice/requirements-dev.txt
+      - run: python -m pytest -q
+        working-directory: astra-voice
+
+  docker-compose-smoke:
+    # Mirrors the judging setup: fresh checkout, no .env, no keys, `docker compose up`.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: test ! -f .env
+      - run: docker compose up --build -d
+      - name: Wait for the app
+        run: |
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/api/health && break; sleep 2; done
+          curl -sf http://localhost:3000/ | grep -q "Astra Voice"
+          curl -sf http://localhost:3000/call.html | grep -q "Start call"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/customers)" = "401"   # login required
+      - name: Run one call through the API (login, consent, helper, DOB, SMS code, read-back)
+        run: |
+          docker compose exec -T astra-voice cat /data/FIRST_ADMIN_PASSWORD.txt > pw.txt
+          python3 - <<'PY'
+          import json, http.cookiejar, urllib.request as u
+          B = "http://localhost:3000/api"
+          pw = [l.split(": ", 1)[1].strip() for l in open("pw.txt") if l.startswith("password")][0]
+          op = u.build_opener(u.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+          def req(p, b=None):
+              r = u.Request(B + p, None if b is None else json.dumps(b).encode(),
+                            {"Content-Type": "application/json", "X-Astra": "1"})
+              return json.load(op.open(r))
+          req("/auth/login", {"username": "admin", "password": pw})
+          custs = req("/customers")
+          assert len(custs) >= 5
+          c = next(x for x in custs if x["language"] == "en")
+          y, m, d = c["date_of_birth"].split("-")
+          r = req("/calls", {"customer_id": c["id"]})
+          cid = r["call_id"]
+          for t in ["yes", "no", f"{int(d)} {m} {y}"]:
+              r = req(f"/calls/{cid}/turn", {"text": t})
+          code = req(f"/calls/{cid}/sms")[-1]["body"][:4]
+          for t in [" ".join(code), "yes", "yes"]:
+              r = req(f"/calls/{cid}/turn", {"text": t})
+          assert r["status"] == "Completed", r
+          rec = req(f"/calls/{cid}")
+          assert rec["audit"]["integrity"] == "intact and anchored", rec["audit"]
+          print("call completed and anchored")
+          PY
+      - if: always()
+        run: docker compose logs
