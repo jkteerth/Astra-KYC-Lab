@@ -9,8 +9,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install -r astra-voice/requirements-dev.txt
@@ -21,7 +21,7 @@ jobs:
     # Mirrors the judging setup: fresh checkout, no .env, no keys, `docker compose up`.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: test ! -f .env
       - run: docker compose up --build -d
       - name: Wait for the app
