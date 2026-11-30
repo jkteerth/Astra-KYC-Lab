@@ -56,3 +56,26 @@
 5. **Docker:** `docker-compose.yml` at git root. Backend (python-slim, no ffmpeg/whisper) + frontend (`next start`) with Next `rewrites` proxying `/api/*` → `backend:8000`, so judges only open **:3000**.
 
 **Why not just extend:** the current flow inverts the spec (it quizzes the customer instead of reading back details), it can't handle the target languages at the STT layer, and the audio upload + server STT path is the heaviest, least reliable part for an unknown judge machine. Reusing the skeleton keeps tonight's work to the dialogue engine + Docker, which is what's scored.
+
+---
+
+# §6 Progress (30 Nov 2026, ~7:15 am IST)
+
+**Decision taken:** restructure. New app in `astra-voice/` (FastAPI + SQLite + vanilla HTML/JS, single container on :3000). Old prototype left in `kyc-voice-lab/` (unused by compose; tag `antigravity-prototype`). The Windows folder lock prevented moving it to `legacy/`.
+
+Done and verified:
+- [x] `docker compose up --build` from a **fresh clone**, no `.env`, no keys → dashboard on :3000 (image ~236 MB, starts in seconds)
+- [x] Dashboard: 7 seeded customers (kn/hi/en), status pills, stats, CSV upload, reset, record links
+- [x] Call screen: consent → DOB → PAN fallback → name read-back → address read-back → correction repeat-back → close (tested end to end in a browser via typed fallback)
+- [x] Error handling: rephrase / yes-no options / 3-strike handoff, silence ×2 → No answer, "talk to a person" in kn/hi/en, language switch (reply-based + explicit), low-confidence re-ask, hang-up
+- [x] Romanised Kannada/Hindi spoken via an Indian-English voice when the browser lacks a native voice (captions stay in native script)
+- [x] Call record page + JSON/TXT download (transcript original + English, consent time, verification, corrections)
+- [x] Optional Sarvam STT/TTS behind `VOICE_PROVIDER=sarvam` + key; "Key not set" banner + demo fallback otherwise
+- [x] 53 pytest tests passing (`astra-voice/tests`)
+- [x] README, `.env.example`, `.gitattributes`
+
+Still to do (humans):
+- [ ] **Live mic test in Chrome** with a real Kannada/Hindi speaker (not yet tested with real speech; headless browser can't)
+- [ ] Sarvam path is untested without a key. Test it if a key is available, else leave on demo
+- [ ] Push to GitHub, then fresh-clone test on a **different machine**
+- [ ] ≤3-min YouTube demo, pitch deck PDF, submit by ~9 pm

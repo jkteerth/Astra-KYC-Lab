@@ -11,6 +11,7 @@ const MAX_ANSWER_MS = 15000; // hard cap on one answer
 export class Voice {
   constructor(provider = "demo") {
     this.provider = provider;
+    this.callId = null;
     this.voices = [];
     this.cancelled = false;
     this.lastFallback = null; // set when a romanised line was spoken for lack of a native voice
@@ -55,7 +56,7 @@ export class Voice {
   }
 
   async _speakSarvam(text, lang) {
-    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) });
+    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang, call_id: this.callId }) });
     if (!r.ok) throw new Error(`TTS ${r.status}`);
     const { audio_base64, mime } = await r.json();
     await new Promise((resolve, reject) => {
@@ -220,6 +221,7 @@ export class Voice {
     const fd = new FormData();
     fd.append("audio", new Blob(parts, { type: rec.mimeType || "audio/webm" }), "speech.webm");
     fd.append("lang", lang);
+    fd.append("call_id", this.callId || "");
     const r = await fetch("/api/stt", { method: "POST", body: fd });
     if (!r.ok) throw new Error(`stt-${r.status}`);
     const j = await r.json();

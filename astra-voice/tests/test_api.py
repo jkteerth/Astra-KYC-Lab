@@ -20,7 +20,7 @@ def test_ui_and_config_without_keys():
         cfg = c.get("/api/config").json()
         assert cfg["provider"]["active"] == "demo"
         assert cfg["provider"]["warnings"]
-        assert c.post("/api/tts", json={"text": "hi", "lang": "en"}).status_code == 503
+        assert c.post("/api/tts", json={"text": "hi", "lang": "en", "call_id": "x"}).status_code == 503
 
 
 def test_full_call_and_record():

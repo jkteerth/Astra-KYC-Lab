@@ -48,3 +48,5 @@ Thumbs.db
 
 # Astra Voice
 astra-voice/data/
+
+.playwright-mcp/

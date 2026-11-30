@@ -298,34 +298,49 @@ def download_call(call_id: str, format: str = "json", db: Session = Depends(get_
 
 
 # ------------------------------------------------------------------ provider proxy (optional, key-gated)
+MAX_STT_BYTES = 5 * 1024 * 1024
+
+
 class TTSIn(BaseModel):
     text: str
     lang: str = "en"
+    call_id: str
+
+
+def _require_call(db: Session, call_id: str) -> None:
+    """Provider proxy is only for real calls, so the paid key can't be used as an open relay."""
+    if not call_id or not db.get(Call, call_id):
+        raise HTTPException(403, "Unknown call")
 
 
 @app.post("/api/tts")
-async def tts(body: TTSIn):
+async def tts(body: TTSIn, db: Session = Depends(get_db)):
     if providers.status()["active"] != "sarvam":
         raise HTTPException(503, "Sarvam key not set; the browser voice is used instead.")
+    _require_call(db, body.call_id)
     try:
-        return await providers.sarvam_tts(body.text, body.lang)
-    except (providers.ProviderError, Exception) as e:  # never crash the call on provider failure
+        return await providers.sarvam_tts(body.text[:600], body.lang)
+    except Exception as e:  # never crash the call on provider failure
         log.warning("TTS provider error: %s", e)
-        raise HTTPException(502, str(e)[:200])
+        raise HTTPException(502, "Voice provider unavailable")
 
 
 @app.post("/api/stt")
-async def stt(audio: UploadFile = File(...), lang: str = Form("")):
+async def stt(audio: UploadFile = File(...), lang: str = Form(""), call_id: str = Form(""),
+              db: Session = Depends(get_db)):
     if providers.status()["active"] != "sarvam":
         raise HTTPException(503, "Sarvam key not set; the browser speech recognition is used instead.")
-    data = await audio.read()
+    _require_call(db, call_id)
+    data = await audio.read(MAX_STT_BYTES + 1)
+    if len(data) > MAX_STT_BYTES:
+        raise HTTPException(413, "Audio too long")
     if not data:
         return {"transcript": "", "lang": None}
     try:
         return await providers.sarvam_stt(data, audio.filename or "speech.webm", audio.content_type or "audio/webm", lang)
-    except (providers.ProviderError, Exception) as e:
+    except Exception as e:
         log.warning("STT provider error: %s", e)
-        raise HTTPException(502, str(e)[:200])
+        raise HTTPException(502, "Speech provider unavailable")
 
 
 # ------------------------------------------------------------------ web UI

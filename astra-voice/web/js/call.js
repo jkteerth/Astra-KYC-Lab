@@ -156,6 +156,7 @@ async function start() {
     return;
   }
   callId = reply.call_id;
+  voice.callId = callId;
   $("pre").hidden = true;
   $("during").hidden = false;
   $("typed").disabled = $("send").disabled = false;
