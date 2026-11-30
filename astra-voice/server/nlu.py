@@ -295,38 +295,38 @@ def check_dob(text: str, expected_iso: str) -> tuple[str, dict | str | None]:
     years = [n for n in ints if 1900 <= n <= 2035]
     if not years:
         return "unclear", " ".join(nums) or None
+    if len(years) > 1:
+        return "unclear", " ".join(nums)  # several years: refuse to guess
     year = years[0]
     rest = list(ints)
     rest.remove(year)
-    rest = [n for n in rest if 1 <= n <= 31]
 
+    # Security: exactly one candidate date. Listing many numbers must not
+    # brute-force a match, so extra numbers make the answer unclear.
     if month is not None:
-        days = rest
-        if not days:
+        if len(rest) != 1 or not 1 <= rest[0] <= 31:
             return "unclear", None
-        day = days[0]
-        heard = format_date(day, month, year) if day <= 31 else None
-        ok = year == ey and month == em and ed in days
-        return ("match" if ok else "mismatch"), heard
+        day = rest[0]
+        ok = (year, month, day) == (ey, em, ed)
+        return ("match" if ok else "mismatch"), format_date(day, month, year)
 
-    if len(rest) < 2:
+    if len(rest) != 2:
         return "unclear", " ".join(nums)
-    bag = list(rest)
-    ok = year == ey and ed in bag and (bag.remove(ed) or em in bag)
+    a, b = rest
+    # Spoken day/month order varies, so accept DD MM or MM DD (only these two readings).
+    ok = year == ey and ((a, b) == (ed, em) or (a, b) == (em, ed))
     if ok:
         return "match", format_date(ed, em, ey)
-    d, m = rest[0], rest[1]
-    if m > 12 and d <= 12:
-        d, m = m, d
-    heard = format_date(d, m, year) if 1 <= m <= 12 else " ".join(nums)
+    d, m = (b, a) if a <= 12 < b else (a, b)
+    heard = format_date(d, m, year) if 1 <= m <= 12 and 1 <= d <= 31 else " ".join(nums)
     return "mismatch", heard
 
 
 def check_pan_last4(text: str, expected: str) -> tuple[str, str | None]:
     digits = digit_string(text)
-    if len(digits) < 4 or len(digits) > 6:
+    if len(digits) != 4:  # exactly four digits; no guessing from longer strings
         return "unclear", (" ".join(digits) or None)
-    got = digits[-4:]
+    got = digits
     return ("match" if got == expected else "mismatch"), " ".join(got)
 
 

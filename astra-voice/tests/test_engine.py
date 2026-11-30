@@ -43,6 +43,14 @@ def test_dob_match_any_order_any_language(text):
     assert heard["en"] == "12 June 1978"
 
 
+def test_dob_cannot_be_brute_forced():
+    assert nlu.check_dob("1 2 3 4 5 6 7 8 9 10 11 12 June 1978", "1978-06-12")[0] == "unclear"
+    assert nlu.check_dob("12 13 June 1978", "1978-06-12")[0] == "unclear"
+    assert nlu.check_dob("12 6 1 1978", "1978-06-12")[0] == "unclear"
+    assert nlu.check_dob("12 June 1977 1978", "1978-06-12")[0] == "unclear"
+    assert nlu.check_pan_last4("1234 4821", "4821")[0] == "unclear"
+
+
 def test_dob_mismatch_and_unclear():
     assert nlu.check_dob("15 March 1990", "1978-06-12")[0] == "mismatch"
     assert nlu.check_dob("I don't know", "1978-06-12")[0] == "unclear"
