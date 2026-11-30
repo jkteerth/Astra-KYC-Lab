@@ -97,10 +97,12 @@ async function waitHealthy(url, ms = 30000) {
 
 // null = free, "astra" = Astra already running there, "other" = another program (e.g. the old Next.js app)
 async function portBusy(port) {
-  const free = await new Promise((res) => {
+  const tryListen = (host) => new Promise((res) => {
     const srv = createServer().once("error", () => res(false)).once("listening", () => srv.close(() => res(true)));
-    srv.listen(port); // default host: catches programs listening on any interface
+    host ? srv.listen(port, host) : srv.listen(port);
   });
+  // Check both: a program on 127.0.0.1 only (e.g. another uvicorn) is invisible to a wildcard bind on Windows.
+  const free = (await tryListen("127.0.0.1")) && (await tryListen());
   if (free) return null;
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
@@ -131,10 +133,12 @@ const uvArgs = ["-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--po
 if (!has("--no-reload")) uvArgs.push("--reload", "--reload-dir", "server");
 log(`Starting backend + frontend on http://localhost:${PORT} …`);
 const server = spawn(PY, uvArgs, { cwd: APP, env, stdio: "inherit" });
-server.on("exit", (code) => process.exit(code ?? 0));
+let exited = false;
+server.on("exit", (code) => { exited = true; process.exit(code ?? 0); });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => server.kill(sig));
 
-if (await waitHealthy(`http://127.0.0.1:${PORT}/api/health`)) {
+await new Promise((r) => setTimeout(r, 1500)); // let uvicorn fail fast if the port cannot be bound
+if (!exited && await waitHealthy(`http://127.0.0.1:${PORT}/api/health`)) {
   const pw = join(APP, "data", "FIRST_ADMIN_PASSWORD.txt");
   log(`Ready: http://localhost:${PORT}  (Ctrl+C to stop)`);
   if (existsSync(pw)) log(`First login: see ${pw}`);
