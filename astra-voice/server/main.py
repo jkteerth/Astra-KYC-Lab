@@ -53,10 +53,22 @@ FORBIDDEN_CSV = {"aadhaar", "aadhar", "aadhaar_number", "uid", "uidai", "full_pa
 
 def bootstrap_admin(db: Session) -> None:
     """First start: create an admin. Password from ADMIN_PASSWORD, else a random one written to a file."""
-    if db.query(User).count():
-        return
-    username = os.getenv("ADMIN_USERNAME", "admin")
+    username = os.getenv("ADMIN_USERNAME", "").strip() or "admin"
     password = os.getenv("ADMIN_PASSWORD", "")
+    if db.query(User).count():
+        # ADMIN_PASSWORD in .env always works for ADMIN_USERNAME: (re)set it, re-enable and unlock that admin.
+        if password:
+            u = db.query(User).filter(User.username == username).first()
+            if u is None:
+                db.add(User(username=username, password_hash=security.hash_password(password), role="admin"))
+                log_event(db, "system", "user.bootstrap", username)
+            elif not security.verify_password(password, u.password_hash) or not u.active or u.role != "admin":
+                u.password_hash = security.hash_password(password)
+                u.role, u.active, u.failed_logins, u.locked_until = "admin", True, 0, None
+                u.session_version += 1
+                log_event(db, "system", "user.admin_password_from_env", username)
+            db.commit()
+        return
     note = ""
     if not password:
         password = secrets.token_urlsafe(12)

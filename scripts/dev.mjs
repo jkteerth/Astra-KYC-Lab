@@ -117,16 +117,14 @@ const env = loadDotEnv();
 if (has("--test")) process.exit(run(PY, ["-m", "pytest", "-q"], { cwd: APP, env }) ? 0 : 1);
 if (has("--benchmark")) process.exit(run(PY, ["tools/benchmark_nlu.py"], { cwd: APP, env }) ? 0 : 1);
 
+// Always start our own server (current code + current .env). If the port is taken
+// (an old Astra, the old Next.js app, anything), use the next free port.
 let busy = await portBusy(PORT);
-if (busy === "astra") {
-  log(`Astra is already running on http://localhost:${PORT}`);
-  if (!has("--no-open")) openBrowser(`http://localhost:${PORT}/`);
-  process.exit(0);
-}
-if (busy === "other") {
+if (busy) {
   const wanted = PORT;
   while (busy && PORT < wanted + 20) { PORT += 1; busy = await portBusy(PORT); }
-  log(`\x1b[33mPort ${wanted} is used by another program\x1b[0m (often the old kyc-voice-lab Next.js app; stop it with Ctrl+C in its terminal). Using port ${PORT} instead.`);
+  log(`\x1b[33mPort ${wanted} is already used by another program\x1b[0m. Using port ${PORT} instead.`);
+  log(`To free port ${wanted}, run in PowerShell: Get-NetTCPConnection -LocalPort ${wanted} -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`);
 }
 
 const uvArgs = ["-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--port", String(PORT)];
@@ -141,7 +139,8 @@ await new Promise((r) => setTimeout(r, 1500)); // let uvicorn fail fast if the p
 if (!exited && await waitHealthy(`http://127.0.0.1:${PORT}/api/health`)) {
   const pw = join(APP, "data", "FIRST_ADMIN_PASSWORD.txt");
   log(`Ready: http://localhost:${PORT}  (Ctrl+C to stop)`);
-  if (existsSync(pw)) log(`First login: see ${pw}`);
+  if (env.ADMIN_PASSWORD) log(`Log in as "${env.ADMIN_USERNAME || "admin"}" with ADMIN_PASSWORD from .env`);
+  else if (existsSync(pw)) log(`First login: see ${pw}`);
   if (!has("--no-open")) openBrowser(`http://localhost:${PORT}/`);
 } else {
   log("Server did not answer /api/health within 30 s; check the log above.");
