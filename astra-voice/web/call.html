@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Astra Voice Call</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M10 22V12m6 13V7m6 15V12' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="/"><span class="logo-mark" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 32 32"><path d="M8 22V12m8 13V7m8 15V12" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" fill="none"/></svg>
+    </span>Astra Voice</a>
+    <span class="sub">Simulated call</span>
+    <span class="spacer"></span>
+    <a class="btn small" href="/">← Dashboard</a>
+  </header>
+
+  <main>
+    <div id="banners"></div>
+    <div class="call-layout">
+      <section class="phone" aria-label="Phone call">
+        <div class="avatar" id="avatar">?</div>
+        <div class="who" id="who">Loading…</div>
+        <div class="num" id="num"></div>
+        <div class="orb" id="orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </div>
+        <div class="state" id="state" role="status" aria-live="polite">Ready to call</div>
+        <div class="timer" id="timer">00:00</div>
+        <div class="interim" id="interim"></div>
+        <div class="controls" id="pre">
+          <label class="sub" for="lang" style="color:#aab0d6;align-self:center">Language</label>
+          <select id="lang">
+            <option value="kn">ಕನ್ನಡ Kannada</option>
+            <option value="hi">हिंदी Hindi</option>
+            <option value="en">English</option>
+          </select>
+          <button class="btn primary" id="start">📞 Start call</button>
+        </div>
+        <div class="controls" id="during" hidden>
+          <button class="btn" id="skip" title="Stop the agent talking and listen now">Skip prompt</button>
+          <button class="btn danger" id="hangup">Hang up</button>
+        </div>
+        <div class="controls" id="after" hidden>
+          <a class="btn primary" id="recordLink" href="#">View call record</a>
+          <a class="btn" href="/">Dashboard</a>
+        </div>
+        <p class="hint">The customer only speaks. Astra listens after each question. Stay quiet for about 6 seconds to test the silence handling.</p>
+      </section>
+
+      <section>
+        <div class="steps" id="steps">
+          <span data-s="consent">1 · Consent</span>
+          <span data-s="identity">2 · Identity</span>
+          <span data-s="name">3 · Name</span>
+          <span data-s="address">4 · Address</span>
+          <span data-s="done">5 · Close</span>
+        </div>
+        <div class="card">
+          <div class="chat" id="chat" aria-live="polite"></div>
+          <form class="typebox" id="typebox">
+            <input id="typed" placeholder="No mic? Type what the customer says and press Enter" autocomplete="off" disabled>
+            <button class="btn" id="send" disabled>Send</button>
+          </form>
+        </div>
+        <details class="cheat card" id="cheat" style="margin-top:14px">
+          <summary>Demo cheat sheet: record on file and things to try</summary>
+          <div id="cheatBody" style="margin-top:10px"></div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/js/call.js"></script>
+</body>
+</html>
