@@ -76,7 +76,8 @@ def test_handoff_and_language():
 def test_correction_content():
     assert nlu.correction_content("No, it's 21 MG Road") == "21 MG Road"
     assert nlu.correction_content("ಇಲ್ಲ, 21 MG Road Hubli") == "21 MG Road Hubli"
-    assert nlu.correction_content("nahi, mera naam Ramesh Gowda hai") == "Ramesh Gowda hai"
+    assert nlu.correction_content("नहीं, मेरा पता 21 MG Road, Patna है") == "21 MG Road, Patna"
+    assert nlu.correction_content("nahi, mera naam Ramesh Gowda hai") == "Ramesh Gowda"
 
 
 # ------------------------------------------------------------ flows

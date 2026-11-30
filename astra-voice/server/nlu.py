@@ -339,9 +339,14 @@ _LEAD_FILLERS = YES | NO | {
 }
 
 
+_TRAIL_FILLERS = {"है", "हैं", "hai", "hain", "ಆಗಿದೆ", "ಇದೆ", "ide", "aagide", "please", "only", "ಅಷ್ಟೇ"}
+
+
 def correction_content(text: str) -> str:
     """Strip leading 'No, it's ...' style words, keeping the corrected value."""
     words = (text or "").split()
     while words and normalise(words[0]).strip(",.!?।") in _LEAD_FILLERS:
         words.pop(0)
+    while words and normalise(words[-1]).strip(",.!?।") in _TRAIL_FILLERS:
+        words.pop()
     return " ".join(words).strip(" ,.!?।")
