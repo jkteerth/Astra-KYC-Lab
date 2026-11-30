@@ -1,5 +1,7 @@
 # Astra Voice: KYC confirmation calls in the customer's own language
 
+[![CI](https://github.com/prajwalskandas31-sudo/Astra-KYC-Lab/actions/workflows/ci.yml/badge.svg)](https://github.com/prajwalskandas31-sudo/Astra-KYC-Lab/actions/workflows/ci.yml)
+
 **Team Astra · Scaler × Wispr Flow "India Runs on Voice" · Theme: Livelihoods and small business**
 
 Small brokers, NBFCs and microfinance firms spend whole days phoning customers to confirm KYC details, take consent and chase corrections. Many of those customers have already submitted documents but can't finish app or video KYC: they use keypad phones, have no data, or aren't comfortable in English.
@@ -21,7 +23,10 @@ docker compose up --build
 Open **http://localhost:3000** in **Chrome or Edge** and allow the microphone when asked.
 
 - No `.env` file and no API keys needed. The default demo mode uses the browser's built-in speech recognition and voices.
-- Chrome's speech recognition needs an internet connection; the app itself does not.
+- Use `localhost`, not an IP address: browsers only allow the microphone on localhost or HTTPS.
+- Port 3000 busy? Run `PORT=3001 docker compose up` (PowerShell: `$env:PORT=3001; docker compose up`) and open that port.
+- **Voices:** Microsoft Edge ships natural Kannada and Hindi voices. Chrome on Windows/macOS usually has Hindi but not Kannada; then Astra speaks romanised Kannada with an Indian-English voice and shows native-script captions.
+- Browser speech recognition needs an internet connection; the app itself does not.
 - No microphone, or using Firefox? The call screen has a typed fallback, so the full flow still works.
 
 ## Try the demo (2 minutes)
@@ -48,9 +53,13 @@ The call screen has a cheat sheet with each customer's record and phrases to try
 | "Talk to a person / ಮನುಷ್ಯರ ಜೊತೆ / किसी इंसान से" | Immediate handoff, **Needs human** |
 | Reply in another language, or "speak in Hindi" | Switches language and continues |
 | Low recognition confidence | Re-asks instead of guessing |
+| "What? / Repeat that / ಏನಂದ್ರಿ / क्या?" | Repeats the question without counting it as a failure |
+| Customer repeats the value on record instead of "yes" | Treated as confirmation |
+| Many numbers in one answer (guessing) | Treated as unclear; only one unambiguous date / exactly 4 PAN digits can match |
+| Pauses mid-answer ("12 June… 1978") | Keeps listening until ~1.4 s after the last word |
 | Numbers, dates, digits, corrections | Always repeated back before saving |
 | Code-mixed speech (Kanglish, Hinglish) | Native script, romanised and mixed words all understood |
-| Customer hangs up | Call saved, status **No answer** |
+| Customer hangs up, or the tab is closed mid-call | Call saved, status **No answer** |
 
 Statuses on the dashboard: `Pending`, `Completed`, `Needs human`, `No answer`, `Refused`. Corrections are flagged for staff review and never auto-applied.
 
@@ -64,6 +73,7 @@ Everything is optional. See [`.env.example`](.env.example).
 | `SARVAM_API_KEY` | *(empty)* | Needed only for `sarvam`. If missing, the app shows a **"Key not set"** banner and falls back to demo mode; it never crashes. |
 | `SARVAM_TTS_MODEL` / `SARVAM_TTS_SPEAKER` / `SARVAM_STT_MODEL` / `SARVAM_BASE_URL` | `bulbul:v2` / `anushka` / `saarika:v2.5` / `https://api.sarvam.ai` | Sarvam overrides |
 | `BUSINESS_NAME` | `Astra Finance` | Name the agent introduces itself with |
+| `PORT` | `3000` | Host port for the web app |
 | `DATABASE_PATH` | `/data/astra.db` | SQLite file (on a named Docker volume) |
 
 ## Architecture
@@ -122,4 +132,6 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # Window
 ## Repository notes
 
 - `astra-voice/` is the Round 2 prototype, written during the hackathon.
+- CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and a fresh `docker compose up` with no `.env`, then completes a call through the API.
+- [`docs/AUDIT_AND_PROGRESS.md`](docs/AUDIT_AND_PROGRESS.md) has the audit of the earlier prototype and build notes.
 - `kyc-voice-lab/` is an earlier experiment (English-only, local Whisper) kept for reference. It is **not** used by `docker compose`. The tag `antigravity-prototype` marks its last state.

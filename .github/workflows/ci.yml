@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r astra-voice/requirements-dev.txt
+      - run: python -m pytest -q
+        working-directory: astra-voice
+
+  docker-compose-smoke:
+    # Mirrors the judging setup: fresh checkout, no .env, no keys, `docker compose up`.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: test ! -f .env
+      - run: docker compose up --build -d
+      - name: Wait for the app
+        run: |
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/api/health && break; sleep 2; done
+          curl -sf http://localhost:3000/ | grep -q "Astra Voice"
+          curl -sf http://localhost:3000/call.html | grep -q "Start call"
+          test "$(curl -sf http://localhost:3000/api/customers | python3 -c 'import sys,json; print(len(json.load(sys.stdin)))')" -ge 5
+      - name: Run one call through the API
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request as u
+          B = "http://localhost:3000/api"
+          def post(p, b):
+              r = u.Request(B + p, json.dumps(b).encode(), {"Content-Type": "application/json"})
+              return json.load(u.urlopen(r))
+          c = next(x for x in json.load(u.urlopen(B + "/customers")) if x["language"] == "en")
+          y, m, d = c["date_of_birth"].split("-")
+          r = post("/calls", {"customer_id": c["id"]})
+          for t in ["yes", f"{int(d)} {m} {y}", "yes", "yes"]:
+              r = post(f"/calls/{r['call_id']}/turn", {"text": t})
+          assert r["status"] == "Completed", r
+          print("call completed")
+          PY
+      - if: always()
+        run: docker compose logs

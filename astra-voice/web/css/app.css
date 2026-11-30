@@ -105,7 +105,7 @@ tr.clickable:hover td { background: var(--surface-2); }
 .pill.Refused { background: var(--bad-soft); color: var(--bad); }
 .pill.In-progress { background: var(--brand-soft); color: var(--brand); }
 .tag { font-size: 12px; color: var(--warn); margin-left: 6px; }
-.lang { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-weight: 600; }
+.lang { white-space: nowrap; font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-weight: 600; }
 
 .foot { color: var(--muted); font-size: 13px; margin-top: 24px; }
 

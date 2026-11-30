@@ -29,6 +29,8 @@ STATUS_REFUSED = "Refused"
 YES_NO_STEPS = {"consent", "confirm_name", "confirm_address", "confirm_correction"}
 LOW_CONFIDENCE = 0.4
 MAX_FAILS = 3
+MAX_REPEATS = 3          # "say that again?" requests before they count as unclear
+MAX_TEXT = 500           # ignore anything beyond this many characters of one answer
 
 
 def _now() -> str:
@@ -42,6 +44,7 @@ def new_state(lang: str) -> dict:
         "fails": 0,
         "silences": 0,
         "corr_tries": 0,
+        "repeats": 0,
         "pending_field": None,
         "pending_value": None,
         "consent_at": None,
@@ -157,6 +160,8 @@ class Call:
 
     def on_confirm_field(self, field: str, text: str) -> tuple[dict, str]:
         yn = nlu.yes_no(text)
+        if yn is None and nlu.same_as_record(text, self.c[field]):
+            yn = "yes"  # customer repeated the value on record
         if yn == "yes":
             self.s["fields"][field] = "confirmed"
             return self.next_field(field), f"{field.title()} confirmed"
@@ -217,6 +222,8 @@ class Call:
     # ------------------------------------------------------------ turn
     def handle(self, text: str, confidence: float | None, silence: bool) -> tuple[dict, str]:
         s = self.s
+        s.setdefault("repeats", 0)
+        text = (text or "")[:MAX_TEXT]
         if s["ended"]:
             return self.L("thanks"), "Call already ended"
 
@@ -230,16 +237,22 @@ class Call:
         if nlu.wants_human(text):
             return self.end(STATUS_NEEDS_HUMAN, self.L("handoff"), "Customer asked for a person"), "Asked for a human"
 
-        req = nlu.requested_lang(text)
+        dictating = s["step"].startswith("capture_") or s["step"] == "confirm_correction"
+        req = None if dictating else nlu.requested_lang(text)
         if req:
             s["lang"] = req
             return join(self.L("lang_switched"), self.ask()), f"Asked to switch to {req}"
 
         prefix = None
         detected = nlu.detect_lang(text)
-        if detected and detected != s["lang"] and not s["step"].startswith("capture_"):
+        if detected and detected != s["lang"] and not dictating:
             s["lang"] = detected
             prefix = self.L("lang_switched")
+
+        if nlu.wants_repeat(text) and s["repeats"] < MAX_REPEATS:
+            s["repeats"] += 1
+            utt = self.ask() if not prefix else join(prefix, self.ask())
+            return utt, "Asked to repeat the question"
 
         if confidence is not None and 0 < confidence < LOW_CONFIDENCE:
             utt, note = self.unclear(), f"Low recognition confidence ({confidence:.2f})"

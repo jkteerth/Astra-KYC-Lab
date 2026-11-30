@@ -39,9 +39,9 @@ export async function loadConfig() {
 
 export function providerBanner(cfg, el) {
   const p = cfg.provider || {};
-  const parts = (p.warnings || []).map((w) => `<div class="banner warn">⚠ Key not set: ${esc(w)}</div>`);
+  const parts = (p.warnings || []).map((w) => `<div class="banner warn">⚠ ${esc(w)}</div>`);
   if (p.active === "demo" && !(p.warnings || []).length) {
-    parts.push(`<div class="banner info">Demo mode: browser speech recognition and voice, no API keys needed. Best in Chrome or Edge, so allow the microphone when asked.</div>`);
+    parts.push(`<div class="banner info">Demo mode: browser speech recognition and voice, no API keys needed. Use Chrome or Edge (Edge has natural Kannada and Hindi voices) and allow the microphone when asked.</div>`);
   } else if (p.active === "sarvam") {
     parts.push(`<div class="banner info">Voice provider: Sarvam AI (Indic speech-to-text and text-to-speech).</div>`);
   }

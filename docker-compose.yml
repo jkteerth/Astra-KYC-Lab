@@ -4,7 +4,7 @@ services:
   astra-voice:
     build: ./astra-voice
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"   # if 3000 is busy: PORT=3001 docker compose up
     environment:
       VOICE_PROVIDER: ${VOICE_PROVIDER:-demo}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}

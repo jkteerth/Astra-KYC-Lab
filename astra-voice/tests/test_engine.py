@@ -169,3 +169,39 @@ def test_low_confidence_reasks():
     state, _ = dialogue.start(RAMESH, BIZ)
     state, utt, note = dialogue.handle(state, RAMESH, BIZ, "yes", confidence=0.2)
     assert state["step"] == "consent" and "confidence" in note
+
+
+# ------------------------------------------------------------ hardening
+def test_repeat_request_does_not_count_as_failure():
+    state, utts = run(RAMESH, "what?", "ಏನಂದ್ರಿ", "hello?", "yes")
+    assert state["step"] == "dob" and state["fails"] == 0
+    assert "recorded for KYC" in utts[1]["en"]
+
+
+def test_person_alone_is_not_handoff():
+    assert not nlu.wants_human("yes I am the right person")
+    assert nlu.wants_human("I want to speak to a real person")
+    assert nlu.wants_human("connect me to someone")
+    assert nlu.wants_human("customer care")
+
+
+@pytest.mark.parametrize("text", ["ಹನ್ನೆರಡು ಜೂನ್ 1978", "बारह जून 1978", "12 June 78", "12 06 78", "hanneradu June 1978"])
+def test_indic_number_words_and_two_digit_years(text):
+    assert nlu.check_dob(text, "1978-06-12")[0] == "match", text
+
+
+def test_repeating_record_value_counts_as_yes():
+    state, _ = run(RAMESH, "yes", "12 June 1978", "Ramesh Kumar", "yes")
+    assert state["fields"]["name"] == "confirmed" and state["status"] == "Completed"
+
+
+def test_no_language_switch_while_dictating_correction():
+    state, _ = run(RAMESH, "ಹೌದು", "12 ಜೂನ್ 1978", "ಹೌದು", "ಇಲ್ಲ", "21 MG Road Hindi Colony Hubli", "ಹೌದು")
+    assert state["lang"] == "kn"
+    assert state["corrections"][0]["new"] == "21 MG Road Hindi Colony Hubli"
+
+
+def test_long_text_is_truncated():
+    state, _ = dialogue.start(RAMESH, BIZ)
+    state, _, _ = dialogue.handle(state, RAMESH, BIZ, "yes " + "x" * 5000)
+    assert state["step"] == "dob"

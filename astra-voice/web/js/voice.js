@@ -5,24 +5,42 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canRecognise = Boolean(SR);
 export const canSpeak = "speechSynthesis" in window;
 
-const NO_SPEECH_MS = 6000;   // silence before we say "couldn't hear you"
-const MAX_ANSWER_MS = 15000; // hard cap on one answer
+const NO_SPEECH_MS = 6000;    // nothing heard for this long -> "couldn't hear you"
+const END_OF_SPEECH_MS = 1400; // pause after final words -> answer complete
+const INTERIM_SETTLE_MS = 2500; // interim text unchanged this long -> take it
+const MAX_ANSWER_MS = 20000;  // hard cap on one answer
+const LOCALES = { en: "en-IN", hi: "hi-IN", kn: "kn-IN" };
 
 export class Voice {
   constructor(provider = "demo") {
     this.provider = provider;
     this.callId = null;
-    this.voices = [];
-    this.cancelled = false;
-    this.lastFallback = null; // set when a romanised line was spoken for lack of a native voice
+    this.cancelled = false;     // listening cancelled (typed answer / hang up)
+    this.skipped = false;       // current prompt skipped
+    this.lastFallback = null;   // lang spoken romanised for lack of a native voice
+    this.ttsBroken = false;     // browser has speechSynthesis but it never produces audio
+    this.unsupportedLocales = new Set(); // recogniser locales the browser rejected
+    this.onNotice = null;       // (message) => void, for user-visible fallbacks
     this._rec = null;
     this._audio = null;
     this._stream = null;
+    this.voices = canSpeak ? window.speechSynthesis.getVoices() : [];
     if (canSpeak) {
-      const load = () => { this.voices = window.speechSynthesis.getVoices(); };
-      load();
-      window.speechSynthesis.addEventListener?.("voiceschanged", load);
+      window.speechSynthesis.addEventListener?.("voiceschanged", () => {
+        this.voices = window.speechSynthesis.getVoices();
+      });
     }
+  }
+
+  // Voices load asynchronously in Chrome/Edge; wait briefly so we don't wrongly report "no Kannada voice".
+  async voicesReady(timeoutMs = 2000) {
+    if (!canSpeak) return [];
+    const start = Date.now();
+    while (!this.voices.length && Date.now() - start < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 100));
+      this.voices = window.speechSynthesis.getVoices();
+    }
+    return this.voices;
   }
 
   hasNativeVoice(lang) {
@@ -30,11 +48,11 @@ export class Voice {
   }
 
   _pick(lang, allowEnglish = true) {
-    const vs = this.voices.length ? this.voices : (canSpeak ? window.speechSynthesis.getVoices() : []);
-    const want = { en: "en-IN", hi: "hi-IN", kn: "kn-IN" }[lang] || "en-IN";
+    const vs = this.voices;
+    const want = (LOCALES[lang] || "en-IN").toLowerCase();
     const norm = (v) => v.lang.replace("_", "-").toLowerCase();
-    const rank = (v) => (/google|natural|online/i.test(v.name) ? 0 : 1);
-    const exact = vs.filter((v) => norm(v) === want.toLowerCase()).sort((a, b) => rank(a) - rank(b));
+    const rank = (v) => (/natural|online|google/i.test(v.name) ? 0 : 1);
+    const exact = vs.filter((v) => norm(v) === want).sort((a, b) => rank(a) - rank(b));
     if (exact.length) return exact[0];
     const prefix = vs.filter((v) => norm(v).startsWith(lang + "-") || norm(v) === lang);
     if (prefix.length) return prefix[0];
@@ -43,22 +61,32 @@ export class Voice {
   }
 
   stopSpeaking() {
+    this.skipped = true;
     if (canSpeak) window.speechSynthesis.cancel();
-    if (this._audio) { this._audio.pause(); this._audio = null; }
+    if (this._audio) { this._audio.pause(); this._audio.onended?.(); this._audio = null; }
   }
 
   async speak(say, lang) {
     this.lastFallback = null;
+    this.skipped = false;
     if (this.provider === "sarvam") {
-      try { return await this._speakSarvam(say.text, lang); } catch (e) { console.warn("Sarvam TTS failed, using browser voice", e); }
+      try { return await this._speakSarvam(say.text, lang); } catch (e) {
+        if (this.skipped) return;
+        console.warn("Sarvam TTS failed, using browser voice", e);
+      }
     }
     return this._speakBrowser(say, lang);
   }
 
   async _speakSarvam(text, lang) {
-    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang, call_id: this.callId }) });
+    const r = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang, call_id: this.callId }),
+    });
     if (!r.ok) throw new Error(`TTS ${r.status}`);
     const { audio_base64, mime } = await r.json();
+    if (this.skipped) return;
     await new Promise((resolve, reject) => {
       const a = new Audio(`data:${mime || "audio/wav"};base64,${audio_base64}`);
       this._audio = a;
@@ -66,10 +94,19 @@ export class Voice {
       a.onerror = reject;
       a.play().catch(reject);
     });
+    this._audio = null;
   }
 
-  _speakBrowser(say, lang) {
-    if (!canSpeak) return new Promise((r) => setTimeout(r, 1200));
+  get captionsOnly() {
+    return !canSpeak || this.ttsBroken || !this.voices.length;
+  }
+
+  async _speakBrowser(say, lang) {
+    await this.voicesReady();
+    if (this.captionsOnly) {
+      // No usable voice on this machine: show captions and give the reader a moment.
+      return new Promise((r) => setTimeout(r, Math.min(6000, Math.max(1500, say.text.length * 40))));
+    }
     let voice = this._pick(lang, false);
     let text = say.text;
     if (!voice && lang !== "en") {
@@ -78,20 +115,35 @@ export class Voice {
       text = say.roman || say.text;
       this.lastFallback = lang;
     }
-    const chunks = text.split(/(?<=[.?!।])\s+/).filter(Boolean);
+    // Chrome stops long utterances (~15 s), so speak sentence by sentence.
+    const chunks = (text.match(/[^.?!।]+[.?!।]*/g) || [text]).map((c) => c.trim()).filter(Boolean);
     window.speechSynthesis.cancel();
-    return chunks.reduce((p, chunk) => p.then(() => this._utter(chunk, voice, lang)), Promise.resolve());
+    for (const chunk of chunks) {
+      if (this.skipped) break;
+      await this._utter(chunk, voice, lang);
+    }
   }
 
   _utter(text, voice, lang) {
     return new Promise((resolve) => {
-      if (this.cancelled) return resolve();
       const u = new SpeechSynthesisUtterance(text);
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = { hi: "hi-IN", kn: "kn-IN" }[lang] || "en-IN"; }
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = LOCALES[lang] || "en-IN"; }
       u.rate = 0.95;
-      // Chrome sometimes never fires onend; never let the call hang on it.
-      const guard = setTimeout(resolve, Math.max(4000, text.length * 110));
-      u.onend = u.onerror = () => { clearTimeout(guard); resolve(); };
+      // Chrome sometimes never fires onend. The guard is generous (slow Indic voices) and
+      // cancels speech when it fires, so we never start listening while still talking.
+      let started = false;
+      const guard = setTimeout(() => { window.speechSynthesis.cancel(); resolve(); }, Math.max(8000, text.length * 200));
+      // If speech never starts, this browser's TTS is broken: switch to captions-only for the call.
+      const startGuard = setTimeout(() => {
+        if (started) return;
+        this.ttsBroken = true;
+        this.onNotice?.("This browser's text-to-speech is not producing audio, so Astra's lines are shown as captions only. Microsoft Edge or Chrome on Windows/macOS have built-in voices.");
+        clearTimeout(guard);
+        window.speechSynthesis.cancel();
+        resolve();
+      }, 4000);
+      u.onstart = () => { started = true; clearTimeout(startGuard); };
+      u.onend = u.onerror = () => { clearTimeout(guard); clearTimeout(startGuard); resolve(); };
       window.speechSynthesis.speak(u);
     });
   }
@@ -102,90 +154,113 @@ export class Voice {
     this._stopRecorder?.();
   }
 
-  // Resolves {text, confidence} or {silence: true}. Rejects with Error(code) on mic/network problems.
+  // Resolves {text, confidence} | {silence: true} | {cancelled: true}.
+  // Rejects with Error(code) only for problems the user must fix (mic blocked, no mic, no recogniser).
   async listen(lang, locale, onInterim) {
     this.cancelled = false;
     if (this.provider === "sarvam") {
       try { return await this._listenRecorded(lang, onInterim); } catch (e) {
-        if (e.message === "not-allowed") throw e;
+        if (e.message === "not-allowed" || e.message === "audio-capture") throw e;
         console.warn("Sarvam STT failed, using browser recognition", e);
       }
     }
-    return this._listenBrowser(locale, onInterim);
+    if (this.unsupportedLocales.has(locale)) locale = "en-IN";
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._listenBrowser(locale, onInterim);
+      } catch (e) {
+        const code = e.message;
+        if (code === "language-not-supported" && locale !== "en-IN") {
+          // English recognition still understands romanised Kannada/Hindi ("houdu", "haan").
+          this.unsupportedLocales.add(locale);
+          this.onNotice?.(`This browser cannot recognise ${locale}; listening in English instead (romanised answers like “houdu” / “haan” still work).`);
+          locale = "en-IN";
+          continue;
+        }
+        if (code === "network" && attempt < 1) continue; // transient; retry once
+        throw e;
+      }
+    }
   }
 
   _listenBrowser(locale, onInterim) {
     if (!SR) return Promise.reject(new Error("unsupported"));
     return new Promise((resolve, reject) => {
       const started = Date.now();
-      let finalText = "", interim = "", confidence = null, heardSomething = false, done = false;
-      let timer = null;
+      let finalText = "", interim = "", confidence = null, heard = false, done = false;
+      let timer = null, hardCap = null;
 
+      const best = () => `${finalText} ${interim}`.replace(/\s+/g, " ").trim();
       const finish = (result) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(hardCap);
         try { this._rec?.abort(); } catch {}
         resolve(result);
       };
-      const best = () => (finalText || interim).trim();
-      const arm = (ms, fn) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
+      const answer = () => (best() ? { text: best(), confidence: finalText && !interim ? confidence : null } : { silence: true });
+      const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => finish(heard ? answer() : { silence: true }), ms); };
 
       const startOnce = () => {
         const rec = new SR();
         this._rec = rec;
         rec.lang = locale;
         rec.interimResults = true;
-        rec.continuous = false;
+        rec.continuous = true;   // don't cut "12 June ... 1978" at the first pause
         rec.maxAlternatives = 1;
         rec.onresult = (e) => {
-          heardSomething = true;
+          heard = true;
           interim = "";
           for (let i = e.resultIndex; i < e.results.length; i++) {
             const r = e.results[i];
-            if (r.isFinal) { finalText += r[0].transcript + " "; confidence = r[0].confidence; }
+            if (r.isFinal) { finalText += " " + r[0].transcript; confidence = r[0].confidence; }
             else interim += r[0].transcript;
           }
           onInterim?.(best());
-          arm(MAX_ANSWER_MS - (Date.now() - started), () => finish(best() ? { text: best(), confidence } : { silence: true }));
+          arm(interim ? INTERIM_SETTLE_MS : END_OF_SPEECH_MS);
         };
         rec.onerror = (e) => {
-          if (e.error === "no-speech" || e.error === "aborted") return; // handled by onend / timers
+          if (e.error === "no-speech" || e.error === "aborted") return; // onend / timers handle these
+          if (done) return;
           done = true;
           clearTimeout(timer);
+          clearTimeout(hardCap);
           reject(new Error(e.error)); // not-allowed, network, audio-capture, language-not-supported
         };
         rec.onend = () => {
-          if (done || this.cancelled) return finish({ cancelled: true, silence: !best() });
-          if (finalText.trim()) return finish({ text: finalText.trim(), confidence });
-          if (heardSomething && interim.trim()) return finish({ text: interim.trim(), confidence: null });
-          // Ended early with nothing: keep listening until our own silence window runs out.
+          if (done) return;
+          if (this.cancelled) return finish({ cancelled: true });
+          if (heard && best()) return finish(answer());
+          // Ended with nothing (browser quirk or short timeout): keep listening until our silence window ends.
           if (Date.now() - started < NO_SPEECH_MS) { try { startOnce(); } catch { finish({ silence: true }); } }
           else finish({ silence: true });
         };
         rec.start();
       };
 
-      arm(NO_SPEECH_MS, () => { if (!heardSomething) finish({ silence: true }); });
-      try { startOnce(); } catch (e) { reject(new Error("start-failed")); }
+      arm(NO_SPEECH_MS);
+      hardCap = setTimeout(() => finish(heard ? answer() : { silence: true }), MAX_ANSWER_MS);
+      try { startOnce(); } catch { reject(new Error("start-failed")); }
     });
   }
 
-  async _stream_() {
-    if (this._stream) return this._stream;
+  async _getStream() {
+    if (this._stream && this._stream.active) return this._stream;
     try {
       this._stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    } catch { throw new Error("not-allowed"); }
+    } catch (e) {
+      throw new Error(e && e.name === "NotFoundError" ? "audio-capture" : "not-allowed");
+    }
     return this._stream;
   }
 
   async _listenRecorded(lang, onInterim) {
-    const stream = await this._stream_();
+    const stream = await this._getStream();
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
-    src.connect(analyser);
+    ctx.createMediaStreamSource(stream).connect(analyser);
     const buf = new Float32Array(analyser.fftSize);
     const rec = new MediaRecorder(stream);
     const parts = [];
@@ -203,10 +278,12 @@ export class Voice {
       this._stopRecorder = () => stop(true);
       const tick = () => {
         analyser.getFloatTimeDomainData(buf);
-        const rms = Math.sqrt(buf.reduce((s, v) => s + v * v, 0) / buf.length);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        const rms = Math.sqrt(sum / buf.length);
         const now = performance.now();
         if (rms > 0.02) { spoke = true; lastVoice = now; onInterim?.("Listening…"); }
-        if (spoke && now - lastVoice > 1200) return stop(false);
+        if (spoke && now - lastVoice > END_OF_SPEECH_MS) return stop(false);
         if (!spoke && now - started > NO_SPEECH_MS) return stop(true);
         if (now - started > MAX_ANSWER_MS) return stop(false);
         raf = requestAnimationFrame(tick);
@@ -214,12 +291,14 @@ export class Voice {
       rec.start();
       tick();
     });
-    ctx.close();
-    if (result.silence) return { silence: true, cancelled: this.cancelled };
+    if (result.silence || this.cancelled) { ctx.close(); return this.cancelled ? { cancelled: true } : { silence: true }; }
 
     onInterim?.("Transcribing…");
+    // Send 16 kHz mono WAV: universally accepted by STT providers, unlike WebM/Opus.
+    const wav = await toWav16k(new Blob(parts, { type: rec.mimeType || "audio/webm" }), ctx);
+    ctx.close();
     const fd = new FormData();
-    fd.append("audio", new Blob(parts, { type: rec.mimeType || "audio/webm" }), "speech.webm");
+    fd.append("audio", wav, "speech.wav");
     fd.append("lang", lang);
     fd.append("call_id", this.callId || "");
     const r = await fetch("/api/stt", { method: "POST", body: fd });
@@ -227,4 +306,26 @@ export class Voice {
     const j = await r.json();
     return j.transcript ? { text: j.transcript, confidence: null } : { silence: true };
   }
+}
+
+async function toWav16k(blob, ctx) {
+  const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+  const rate = 16000;
+  const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const str = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); out.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+  out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true);
+  out.setUint16(34, 16, true); str(36, "data"); out.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) {
+    const v = Math.max(-1, Math.min(1, pcm[i]));
+    out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+  }
+  return new Blob([out], { type: "audio/wav" });
 }

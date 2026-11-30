@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,16 +26,21 @@ log = logging.getLogger("astra")
 BUSINESS_NAME = os.getenv("BUSINESS_NAME", "Astra Finance")
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
-app = FastAPI(title="Astra Voice", version="0.2.0")
+MAX_CSV_BYTES = 1024 * 1024
+MAX_CSV_ROWS = 1000
 
 
-@app.on_event("startup")
-def _startup() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     init_db()
     st = providers.status()
-    log.info("Astra Voice ready. Voice provider: %s (requested %s)", st["active"], st["requested"])
+    log.info("Astra Voice ready on port 3000. Voice provider: %s (requested %s)", st["active"], st["requested"])
     for w in st["warnings"]:
         log.warning(w)
+    yield
+
+
+app = FastAPI(title="Astra Voice", version="1.0.0", lifespan=lifespan)
 
 
 def get_db():
@@ -87,6 +93,14 @@ def list_customers(db: Session = Depends(get_db)):
     return [_customer_out(c) for c in db.query(Customer).order_by(Customer.created_at, Customer.name).all()]
 
 
+@app.get("/api/customers/{customer_id}")
+def get_customer(customer_id: str, db: Session = Depends(get_db)):
+    cust = db.get(Customer, customer_id)
+    if not cust:
+        raise HTTPException(404, "Customer not found")
+    return _customer_out(cust)
+
+
 _LANG_ALIASES = {"kannada": "kn", "hindi": "hi", "english": "en", **{c: c for c in LANGS}}
 
 
@@ -106,7 +120,10 @@ def _parse_dob(value: str) -> str | None:
 
 @app.post("/api/customers/upload")
 async def upload_customers(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    raw = (await file.read()).decode("utf-8-sig", errors="replace")
+    data = await file.read(MAX_CSV_BYTES + 1)
+    if len(data) > MAX_CSV_BYTES:
+        raise HTTPException(413, "CSV is larger than 1 MB")
+    raw = data.decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
     required = {"name", "phone", "language", "date_of_birth", "pan_last4", "address"}
     headers = {h.strip().lower() for h in (reader.fieldnames or [])}
@@ -114,6 +131,9 @@ async def upload_customers(file: UploadFile = File(...), db: Session = Depends(g
         raise HTTPException(400, f"CSV must have columns: {', '.join(sorted(required))}")
     added, errors = 0, []
     for i, row in enumerate(reader, start=2):
+        if added >= MAX_CSV_ROWS:
+            errors.append(f"Stopped after {MAX_CSV_ROWS} rows")
+            break
         row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
         lang = _LANG_ALIASES.get(row["language"].lower())
         dob = _parse_dob(row["date_of_birth"])

@@ -1,5 +1,5 @@
 import { api, esc, pill, param, loadConfig, providerBanner } from "./common.js";
-import { Voice, canRecognise, canSpeak } from "./voice.js";
+import { Voice, canRecognise } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 const STEP_GROUP = {
@@ -8,6 +8,7 @@ const STEP_GROUP = {
   ended: "done",
 };
 const ORDER = ["consent", "identity", "name", "address", "done"];
+const LANG_NAME = { kn: "Kannada", hi: "Hindi", en: "English" };
 const TRY = {
   kn: ["ಹೌದು", "ಇಲ್ಲ, 21 MG Road, Hubli", "ಮನುಷ್ಯರ ಜೊತೆ ಮಾತಾಡಬೇಕು", "Hindi mein baat karo"],
   hi: ["हाँ जी", "नहीं, मेरा पता 21 MG Road है", "किसी इंसान से बात कराइए", "ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ"],
@@ -15,19 +16,23 @@ const TRY = {
 };
 
 let customer = null, cfg = null, voice = null, callId = null;
-let hungUp = false, typedOnly = false, typedResolve = null, startedAt = 0, tick = 0;
+let active = false, ended = false, typedOnly = false, typedResolve = null;
+let startedAt = 0, tick = 0;
+const notified = new Set();
 
 function setOrb(mode, label) {
   $("orb").className = `orb ${mode || ""}`;
   $("state").textContent = label;
 }
 
-function banner(html, kind = "warn") {
+function banner(html, kind = "warn", key = html) {
+  if (notified.has(key)) return;
+  notified.add(key);
   $("banners").insertAdjacentHTML("beforeend", `<div class="banner ${kind}">${html}</div>`);
 }
 
-function setStep(step, pendingGroup) {
-  const group = STEP_GROUP[step] || pendingGroup;
+function setStep(step, previous) {
+  const group = STEP_GROUP[step] || previous;
   const idx = ORDER.indexOf(group);
   document.querySelectorAll("#steps span").forEach((el) => {
     const i = ORDER.indexOf(el.dataset.s);
@@ -45,10 +50,18 @@ function addBubble(who, html) {
   return div;
 }
 
-function agentBubble(reply) {
-  const { say, lang } = reply;
+function agentBubble({ say, lang }) {
   const showEn = lang !== "en" && say.en && say.en !== say.text;
-  addBubble("agent", `<div class="meta">Astra · ${esc(lang)}</div><div>${esc(say.text)}</div>${showEn ? `<div class="en">EN: ${esc(say.en)}</div>` : ""}`);
+  addBubble("agent", `<div class="meta">Astra · ${esc(LANG_NAME[lang] || lang)}</div><div>${esc(say.text)}</div>${showEn ? `<div class="en">EN: ${esc(say.en)}</div>` : ""}`);
+}
+
+function warnIfNoNativeVoice(lang) {
+  if (voice.captionsOnly) {
+    banner("No text-to-speech voices are available in this browser, so Astra's lines are shown as captions. Microsoft Edge or Chrome on Windows/macOS have built-in voices.", "warn", "captions");
+    return;
+  }
+  if (lang === "en" || cfg.provider.active === "sarvam" || voice.hasNativeVoice(lang)) return;
+  banner(`This browser has no ${LANG_NAME[lang]} voice, so Astra speaks romanised ${LANG_NAME[lang]} with an Indian-English voice and shows native-script captions. Microsoft Edge includes natural Kannada and Hindi voices, or set <code>SARVAM_API_KEY</code>.`, "info", `voice-${lang}`);
 }
 
 function startTimer() {
@@ -63,45 +76,48 @@ function typedAnswer() {
   return new Promise((resolve) => { typedResolve = resolve; });
 }
 
+const MIC_HELP = {
+  "not-allowed": "Microphone access is blocked. Click the lock icon in the address bar, allow the microphone and reload. Until then, type the customer's answers below.",
+  "audio-capture": "No microphone was found. Connect one and reload, or type the customer's answers below.",
+  "network": "The browser's speech service could not be reached (Chrome needs internet for speech recognition). Type the customer's answers below.",
+  "unsupported": "This browser has no speech recognition. Use Chrome or Edge for voice, or type the answers below.",
+  "service-not-allowed": "The browser blocked its speech service. Use Chrome or Edge on http://localhost:3000, or type answers below.",
+};
+
 async function getAnswer(reply) {
   $("interim").textContent = "";
+  const typed = typedAnswer();
   if (typedOnly) {
-    setOrb("listening", "Waiting for typed answer…");
-    return typedAnswer();
+    setOrb("listening", "Waiting for the typed answer…");
+    return typed;
   }
-  setOrb("listening", "Listening…");
-  const typed = typedAnswer().then((r) => { voice.cancelListening(); return r; });
+  setOrb("listening", "Listening… speak now");
+  const typedWins = typed.then((r) => { voice.cancelListening(); return r; });
   const spoken = voice.listen(reply.lang, reply.locale, (t) => { $("interim").textContent = t; })
     .catch((err) => {
-      const code = err.message;
-      const why = {
-        "not-allowed": "Microphone access was blocked. Allow the mic in the address bar and reload, or type answers below.",
-        "network": "The browser speech service could not be reached (Chrome needs internet for speech recognition). Type answers below.",
-        "audio-capture": "No microphone was found. Type answers below.",
-        "language-not-supported": `This browser cannot recognise ${reply.locale}. Type answers below, or try Chrome.`,
-        "unsupported": "This browser has no speech recognition. Use Chrome or Edge, or type answers below.",
-      }[code] || `Speech recognition error (${esc(code)}). Type answers below.`;
-      banner(why, "bad");
+      banner(MIC_HELP[err.message] || `Speech recognition error (${esc(err.message)}). Type the customer's answers below.`, "bad", "mic");
       typedOnly = true;
-      setOrb("listening", "Waiting for typed answer…");
-      return typed;
+      setOrb("listening", "Waiting for the typed answer…");
+      return typedWins;
     });
-  const result = await Promise.race([spoken, typed]);
-  if (result.cancelled && !result.text) return typed; // cancelled because the user typed
+  const result = await Promise.race([spoken, typedWins]);
+  if (result.cancelled) return typedWins; // listening stopped because the user typed (or hung up)
   return result;
 }
 
 async function runCall(reply) {
   let group = "consent";
-  while (true) {
+  while (!ended) {
     agentBubble(reply);
     group = setStep(reply.step, group);
+    warnIfNoNativeVoice(reply.lang);
     setOrb("speaking", "Astra is speaking…");
     await voice.speak(reply.say, reply.lang);
-    if (reply.ended || hungUp) break;
+    if (ended) return;
+    if (reply.ended) return finishCall(reply.status);
 
     const ans = await getAnswer(reply);
-    if (hungUp) break;
+    if (ended) return;
     const text = (ans.text || "").trim();
     const bubble = addBubble("customer", `<div class="meta">Customer</div><div>${text ? esc(text) : "<em>(silence)</em>"}</div>`);
     setOrb("thinking", "Understanding…");
@@ -112,16 +128,21 @@ async function runCall(reply) {
         body: { text, confidence: ans.confidence ?? null, silence: !text },
       });
     } catch (e) {
-      banner(`Server error: ${esc(e.message)}`, "bad");
-      break;
+      banner(`The server could not process that answer (${esc(e.message)}). The call record so far is saved.`, "bad", "server");
+      return finishCall();
     }
+    if (ended) return;
     if (reply.note) bubble.insertAdjacentHTML("beforeend", `<div class="note">→ ${esc(reply.note)}</div>`);
   }
-  endUi(reply?.status);
 }
 
-function endUi(status) {
+function finishCall(status) {
+  ended = true;
+  active = false;
   clearInterval(tick);
+  voice.stopSpeaking();
+  voice.cancelListening();
+  typedResolve?.({ cancelled: true });
   $("during").hidden = true;
   $("after").hidden = false;
   $("typed").disabled = $("send").disabled = true;
@@ -133,35 +154,46 @@ function endUi(status) {
 
 async function start() {
   $("start").disabled = true;
+  $("lang").disabled = true;
   // Ask for the mic up front so permission problems show before the call starts.
   if (!typedOnly && navigator.mediaDevices?.getUserMedia) {
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true });
       s.getTracks().forEach((t) => t.stop());
-    } catch {
-      banner("Microphone access was blocked. The call will continue with typed answers. Allow the mic and reload to use voice.", "bad");
+    } catch (e) {
+      banner(MIC_HELP[e && e.name === "NotFoundError" ? "audio-capture" : "not-allowed"], "bad", "mic");
       typedOnly = true;
     }
   }
-  const lang = $("lang").value;
-  if (canSpeak && lang !== "en" && cfg.provider.active !== "sarvam" && !voice.hasNativeVoice(lang)) {
-    banner(`This browser has no ${lang === "kn" ? "Kannada" : "Hindi"} voice installed, so Astra will speak romanised ${lang === "kn" ? "Kannada" : "Hindi"} with an Indian-English voice. Native-script captions are shown. Set <code>SARVAM_API_KEY</code> for a native voice.`, "info");
-  }
+  await voice.voicesReady();
   let reply;
   try {
-    reply = await api("/calls", { method: "POST", body: { customer_id: customer.id, language: lang } });
+    reply = await api("/calls", { method: "POST", body: { customer_id: customer.id, language: $("lang").value } });
   } catch (e) {
-    banner(`Could not start the call: ${esc(e.message)}`, "bad");
-    $("start").disabled = false;
+    banner(`Could not start the call: ${esc(e.message)}`, "bad", "start");
+    $("start").disabled = $("lang").disabled = false;
     return;
   }
   callId = reply.call_id;
   voice.callId = callId;
+  active = true;
   $("pre").hidden = true;
   $("during").hidden = false;
   $("typed").disabled = $("send").disabled = false;
   startTimer();
   runCall(reply);
+}
+
+async function hangUp() {
+  if (!active) return;
+  active = false;
+  ended = true; // stops runCall at its next checkpoint
+  voice.stopSpeaking();
+  voice.cancelListening();
+  typedResolve?.({ cancelled: true });
+  let status;
+  try { status = (await api(`/calls/${callId}/hangup`, { method: "POST" })).status; } catch {}
+  finishCall(status);
 }
 
 function renderCheat() {
@@ -180,19 +212,14 @@ function renderCheat() {
       <li>A correction at the address step: “${esc(t[1])}”</li>
       <li>Handoff at any time: “${esc(t[2])}”</li>
       <li>Switch language: “${esc(t[3])}”</li>
-      <li>Silence for 6 s, twice in a row, ends the call as No answer</li>
+      <li>“Can you repeat that?” repeats the question; gibberish gets a simpler question, then yes/no options</li>
+      <li>Stay silent for 6 s twice in a row: the call ends as No answer</li>
     </ul>`;
 }
 
 $("start").addEventListener("click", start);
 $("lang").addEventListener("change", renderCheat);
-$("hangup").addEventListener("click", async () => {
-  hungUp = true;
-  voice.stopSpeaking();
-  voice.cancelListening();
-  typedResolve?.({ cancelled: true });
-  try { const r = await api(`/calls/${callId}/hangup`, { method: "POST" }); endUi(r.status); } catch { endUi(); }
-});
+$("hangup").addEventListener("click", hangUp);
 $("skip").addEventListener("click", () => voice.stopSpeaking());
 $("typebox").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -203,26 +230,35 @@ $("typebox").addEventListener("submit", (e) => {
   typedResolve = null;
   r({ text: v, confidence: null });
 });
+// Closing the tab mid-call still saves the call (as No answer, for retry).
+window.addEventListener("pagehide", () => {
+  if (active && callId) navigator.sendBeacon?.(`/api/calls/${encodeURIComponent(callId)}/hangup`);
+});
 
 (async function init() {
   cfg = await loadConfig();
   providerBanner(cfg, $("banners"));
   voice = new Voice(cfg.provider.active);
-  if (!canRecognise && cfg.provider.active !== "sarvam") {
-    banner("This browser has no speech recognition (Firefox and some Safari versions). Use Chrome or Edge for the voice demo. You can still type answers.", "warn");
+  voice.onNotice = (msg) => banner(esc(msg), "info", msg);
+  if (!window.isSecureContext) {
+    banner(`The microphone only works on <strong>http://localhost:3000</strong> or HTTPS. This page is open on <code>${esc(location.origin)}</code>, so answers must be typed. Open it on localhost for voice.`, "bad", "insecure");
+    typedOnly = true;
+  } else if (!canRecognise && cfg.provider.active !== "sarvam") {
+    banner(MIC_HELP.unsupported, "warn", "unsupported");
     typedOnly = true;
   }
   const id = param("customer");
-  const all = await api("/customers").catch(() => []);
-  customer = all.find((c) => c.id === id);
-  if (!customer) {
+  try {
+    customer = await api(`/customers/${encodeURIComponent(id || "-")}`);
+  } catch {
     $("who").textContent = "Customer not found";
     $("start").disabled = true;
+    banner(`Customer not found. <a href="/">Back to the dashboard</a>.`, "bad", "nf");
     return;
   }
   $("who").textContent = customer.name;
   $("num").textContent = customer.phone;
-  $("avatar").textContent = customer.name.split(" ").map((w) => w[0]).join("").slice(0, 2);
+  $("avatar").textContent = customer.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   $("lang").value = customer.language;
   renderCheat();
 })();

@@ -32,11 +32,12 @@ YES = {
     # English
     "yes", "yeah", "yea", "yep", "yup", "ya", "yah", "correct", "right", "sure", "ok", "okay",
     "fine", "absolutely", "definitely", "continue", "proceed", "alright", "true", "exactly",
+    "certainly", "ahead", "course", "yess", "yesh", "haanji",
     # Hindi
     "हाँ", "हां", "हा", "हाँजी", "हांजी", "जी", "सही", "ठीक", "बिल्कुल", "बिलकुल", "चलिए", "जरूर", "ज़रूर",
     "haan", "han", "haa", "haanji", "hanji", "ji", "jee", "sahi", "theek", "thik", "bilkul", "chaliye", "zaroor",
     # Kannada
-    "ಹೌದು", "ಹೌದ್", "ಹೌದೌದು", "ಹೂಂ", "ಹೂ", "ಹುಂ", "ಸರಿ", "ಸರಿಯಿದೆ", "ಸರಿಯಾಗಿದೆ", "ಓಕೆ", "ಖಂಡಿತ", "ಮುಂದುವರಿಸಿ",
+    "ಹೌದು", "ಹೌದ್", "ಹೌದೌದು", "ಹೂಂ", "ಹೂ", "ಹುಂ", "ಹಾ", "ಹಾಂ", "ಹಾಂಜಿ", "ಸರಿ", "ಸರಿಯಿದೆ", "ಸರಿಯಾಗಿದೆ", "ಓಕೆ", "ಖಂಡಿತ", "ಮುಂದುವರಿಸಿ",
     "houdu", "haudu", "howdu", "hodu", "hoon", "hu", "sari", "sariyide", "sariyagide", "khanditha", "munduvarisi",
 }
 NO = {
@@ -67,19 +68,48 @@ def yes_no(text: str) -> str | None:
 
 # ---------------------------------------------------------------- human handoff
 HUMAN = {
-    "agent", "human", "person", "manager", "officer", "staff", "executive", "representative",
-    "operator", "somebody", "someone",
+    "agent", "human", "manager", "officer", "executive", "representative", "operator",
     "इंसान", "व्यक्ति", "आदमी", "एजेंट", "अधिकारी", "मैनेजर", "insaan", "insan", "vyakti", "aadmi",
     "manushya", "manushyaru", "sibbandi", "adhikari",
 }
 _HUMAN_KN_PREFIX = ("ಮನುಷ್ಯ", "ಸಿಬ್ಬಂದಿ", "ಅಧಿಕಾರಿ", "ಏಜೆಂಟ್", "ಮ್ಯಾನೇಜರ್")
 
 
+_HUMAN_WEAK = {"person", "someone", "somebody", "staff", "people"}
+_HUMAN_VERBS = {"talk", "speak", "connect", "transfer", "want", "need", "real", "actual", "give", "put"}
+
+
 def wants_human(text: str) -> bool:
     toks = tokens(text)
     if "customer" in toks and "care" in toks:
         return True
-    return any(t in HUMAN or t.startswith(_HUMAN_KN_PREFIX) for t in toks)
+    if any(t in HUMAN or t.startswith(_HUMAN_KN_PREFIX) for t in toks):
+        return True
+    # "person" alone is too common ("yes, I am the right person"); require a request verb
+    return any(t in _HUMAN_WEAK for t in toks) and any(t in _HUMAN_VERBS for t in toks)
+
+
+# ---------------------------------------------------------------- "say that again?"
+_REPEAT = {
+    "repeat", "again", "pardon", "what", "sorry", "hello", "hallo", "hey", "huh", "come",
+    "क्या", "दोबारा", "फिर", "हैलो", "हेलो", "हलो", "kya", "dobara", "phir", "fir",
+    "ಏನು", "ಏನಂದ್ರಿ", "ಏನ್", "ಮತ್ತೊಮ್ಮೆ", "ಮತ್ತೆ", "ಹಲೋ", "enu", "enandri", "matte", "mattomme",
+}
+
+
+def wants_repeat(text: str) -> bool:
+    """Short 'what? / say again / hello?' with no answer content."""
+    toks = tokens(text)
+    return 0 < len(toks) <= 5 and any(t in _REPEAT for t in toks) and yes_no(text) is None         and not parse_numbers(text)
+
+
+def same_as_record(text: str, value: str) -> bool:
+    """Customer repeated the value on record instead of saying yes ('Ramesh Kumar')."""
+    heard = set(tokens(text))
+    want = [t for t in tokens(value) if len(t) > 1]
+    if not want or yes_no(text) == "no":
+        return False
+    return sum(t in heard for t in want) / len(want) >= 0.7
 
 
 # ---------------------------------------------------------------- language
@@ -152,12 +182,29 @@ _TEENS = {
     "tenth": 10, "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
     "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18, "nineteenth": 19,
     "दस": 10, "उन्नीस": 19, "das": 10, "unnees": 19, "unnis": 19, "ಹತ್ತು": 10, "hattu": 10,
+    # Hindi 11-31 (irregular, so listed whole)
+    "ग्यारह": 11, "बारह": 12, "तेरह": 13, "चौदह": 14, "पंद्रह": 15, "पन्द्रह": 15, "सोलह": 16,
+    "सत्रह": 17, "अठारह": 18, "इक्कीस": 21, "बाईस": 22, "तेईस": 23, "चौबीस": 24, "पच्चीस": 25,
+    "छब्बीस": 26, "सत्ताईस": 27, "अट्ठाईस": 28, "उनतीस": 29, "इकतीस": 31,
+    "gyarah": 11, "barah": 12, "baarah": 12, "terah": 13, "chaudah": 14, "pandrah": 15,
+    "solah": 16, "satrah": 17, "atharah": 18, "ikkees": 21, "baees": 22, "teis": 23,
+    "chaubees": 24, "pachees": 25, "chhabbees": 26, "sattaees": 27, "atthaees": 28,
+    "untees": 29, "iktees": 31,
+    # Kannada 11-31
+    "ಹನ್ನೊಂದು": 11, "ಹನ್ನೆರಡು": 12, "ಹದಿಮೂರು": 13, "ಹದಿನಾಲ್ಕು": 14, "ಹದಿನೈದು": 15,
+    "ಹದಿನಾರು": 16, "ಹದಿನೇಳು": 17, "ಹದಿನೆಂಟು": 18, "ಹತ್ತೊಂಬತ್ತು": 19, "ಇಪ್ಪತ್ತೊಂದು": 21,
+    "ಇಪ್ಪತ್ತೆರಡು": 22, "ಇಪ್ಪತ್ಮೂರು": 23, "ಇಪ್ಪತ್ತಮೂರು": 23, "ಇಪ್ಪತ್ನಾಲ್ಕು": 24, "ಇಪ್ಪತ್ತೈದು": 25,
+    "ಇಪ್ಪತ್ತಾರು": 26, "ಇಪ್ಪತ್ತೇಳು": 27, "ಇಪ್ಪತ್ತೆಂಟು": 28, "ಇಪ್ಪತ್ತೊಂಬತ್ತು": 29, "ಮೂವತ್ತೊಂದು": 31,
+    "hannondu": 11, "hanneradu": 12, "hadimooru": 13, "hadinalku": 14, "hadinaalku": 14,
+    "hadinaidu": 15, "hadinaaru": 16, "hadinelu": 17, "hadinentu": 18, "hattombattu": 19,
+    "ippattondu": 21, "ippatteradu": 22, "ippattaidu": 25, "moovattondu": 31,
 }
 _TENS = {
     "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
     "eighty": 80, "ninety": 90, "twentieth": 20, "thirtieth": 30,
     "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
     "bees": 20, "tees": 30, "pachaas": 50, "saath": 60, "sattar": 70, "assi": 80, "nabbe": 90,
+    "ಇಪ್ಪತ್ತು": 20, "ಮೂವತ್ತು": 30, "ippattu": 20, "moovattu": 30,
 }
 _SCALES = {"hundred": 100, "thousand": 1000, "सौ": 100, "हज़ार": 1000, "हजार": 1000,
            "sau": 100, "hazaar": 1000, "hazar": 1000}
@@ -272,6 +319,12 @@ def _compact_date(digits: str) -> list[str] | None:
     return None
 
 
+def _expand_year(yy: int) -> int:
+    """78 -> 1978, 05 -> 2005 (customers are adults, so at least ~15 years old)."""
+    from datetime import date
+    return 2000 + yy if 2000 + yy <= date.today().year - 15 else 1900 + yy
+
+
 def check_dob(text: str, expected_iso: str) -> tuple[str, dict | str | None]:
     """Compare a spoken date of birth to 'YYYY-MM-DD', accepting any order.
 
@@ -293,6 +346,13 @@ def check_dob(text: str, expected_iso: str) -> tuple[str, dict | str | None]:
 
     ints = [int(n) for n in nums]
     years = [n for n in ints if 1900 <= n <= 2035]
+    if not years:
+        # two-digit year, always spoken last: "12 June 78", "12 06 78"
+        if (month is not None and len(ints) == 2) or (month is None and len(ints) == 3):
+            if 0 <= ints[-1] <= 99 and all(1 <= n <= 31 for n in ints[:-1]):
+                ints[-1] = _expand_year(ints[-1])
+                nums = [str(n) for n in ints]
+                years = [ints[-1]]
     if not years:
         return "unclear", " ".join(nums) or None
     if len(years) > 1:

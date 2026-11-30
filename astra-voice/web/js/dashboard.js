@@ -74,11 +74,29 @@ $("csv").addEventListener("change", async (e) => {
   e.target.value = "";
 });
 
+// Two clicks to reset, so call records aren't wiped by accident.
+let resetArmed = null;
 $("reset").addEventListener("click", async () => {
-  await api("/demo/reset", { method: "POST" });
-  showMsg("Demo data reset.");
+  const btn = $("reset");
+  if (!resetArmed) {
+    btn.textContent = "Click again to delete all calls";
+    resetArmed = setTimeout(() => { resetArmed = null; btn.textContent = "Reset demo data"; }, 4000);
+    return;
+  }
+  clearTimeout(resetArmed);
+  resetArmed = null;
+  btn.textContent = "Reset demo data";
+  try {
+    await api("/demo/reset", { method: "POST" });
+    showMsg("Demo data reset.");
+  } catch (e) {
+    showMsg(`Reset failed: ${esc(e.message)}`, "bad");
+  }
   refresh();
 });
+
+// Coming back from a call with the Back button restores a cached page; reload the data.
+window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
 
 loadConfig().then((cfg) => {
   providerBanner(cfg, $("banners"));

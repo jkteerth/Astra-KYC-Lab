@@ -36,7 +36,7 @@ def status() -> dict:
         if _key():
             active = "sarvam"
         else:
-            warnings.append("VOICE_PROVIDER=sarvam but SARVAM_API_KEY is not set. Using browser voice (demo mode).")
+            warnings.append("Key not set: VOICE_PROVIDER=sarvam but SARVAM_API_KEY is empty. Using browser voice (demo mode) instead.")
     elif requested == "local":
         warnings.append("The local model provider is not bundled in this image. Using browser voice (demo mode).")
     elif requested != "demo":
